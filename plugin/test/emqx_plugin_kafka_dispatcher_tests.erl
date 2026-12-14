@@ -62,6 +62,7 @@ high_concurrency_sharded_fifo_test() ->
         ?assertEqual(100, maps:get(acked, Stats)),
         ?assertEqual(0, maps:get(dropped, Stats))
     after
+        unlink(SupPid),
         exit(SupPid, shutdown)
     end.
 
