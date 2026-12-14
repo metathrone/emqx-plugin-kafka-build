@@ -1,4 +1,4 @@
-name: Build EMQX 6.3.3 Kafka Bridge Plugin (Erlang)
+name: Build EMQX Kafka Bridge Plugin
 
 on:
   workflow_dispatch:
