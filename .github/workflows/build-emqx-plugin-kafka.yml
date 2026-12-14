@@ -1,0 +1,267 @@
+name: Build EMQX 6.3.3 Kafka Bridge Plugin (Erlang/OTP 27) & EL7 Toolchain
+
+on:
+  workflow_dispatch:
+    inputs:
+      otp_version:
+        description: "Erlang/OTP 27 release tag (e.g. 27.3.4 or latest-27)"
+        required: false
+        default: "latest-27"
+        type: string
+      plugin_version:
+        description: "emqx_plugin_kafka version"
+        required: false
+        default: "1.0.0"
+        type: string
+      build_el7_erlang:
+        description: "Also build CentOS 7.9 (glibc <= 2.17) Erlang/OTP 27 + rebar3 offline toolchain for bdt04"
+        required: false
+        default: true
+        type: boolean
+      publish_release:
+        description: "Publish GitHub Release (keep latest only)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-plugin:
+    runs-on: ubuntu-24.04
+    outputs:
+      otp_version: ${{ steps.resolve.outputs.otp_version }}
+      plugin_version: ${{ inputs.plugin_version }}
+    steps:
+      - name: Checkout plugin sources
+        uses: actions/checkout@v7
+
+      - name: Resolve latest Erlang/OTP 27 tag
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REQ="$(printf '%s' "${{ inputs.otp_version }}" | xargs)"
+          if [ -z "$REQ" ] || [ "$REQ" = "latest-27" ]; then
+            OTP_TAG="$(gh api 'repos/erlang/otp/releases?per_page=50' --jq '[.[] | select(.prerelease == false and (.tag_name | startswith("OTP-27.")))][0].tag_name')"
+            OTP_VER="${OTP_TAG#OTP-}"
+          else
+            OTP_VER="${REQ#OTP-}"
+          fi
+          test -n "$OTP_VER" && test "$OTP_VER" != "null"
+          echo "Resolved Erlang/OTP 27 version: ${OTP_VER}"
+          echo "otp_version=${OTP_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Compile, test, and package emqx_plugin_kafka with Erlang/OTP 27
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ github.workspace }}/dist"
+          docker run --rm --platform linux/amd64 \
+            -v "${{ github.workspace }}/plugin:/plugin" \
+            -v "${{ github.workspace }}/dist:/dist" \
+            -e PLUGIN_VSN="${{ inputs.plugin_version }}" \
+            erlang:27 bash -euo pipefail -c '
+              cd /plugin
+              erl -eval "io:format(\"OTP=~s~n\", [erlang:system_info(otp_release)]), halt()." -noshell
+              rebar3 --version
+
+              # Compile and run eunit tests
+              rebar3 eunit
+
+              # Build EMQX 6.3.3 plugin release tarball
+              rebar3 emqx_plugrel tar
+              cp -v _build/default/emqx_plugrel/emqx_plugin_kafka-*.tar.gz /dist/
+
+              # Export offline rebar3 dependency & plugin cache for offline bdt04 builds
+              tar -czf /dist/emqx-plugin-kafka-offline-deps-otp27.tar.gz \
+                -C /plugin _build/default/lib _build/default/plugins _build/default/checkouts 2>/dev/null || \
+              tar -czf /dist/emqx-plugin-kafka-offline-deps-otp27.tar.gz \
+                -C /plugin _build/default/lib _build/default/plugins
+
+              cp -v "$(command -v rebar3)" /dist/rebar3
+              chmod +x /dist/rebar3
+            '
+          ls -lh "${{ github.workspace }}/dist"
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: emqx-plugin-kafka-${{ inputs.plugin_version }}-otp27
+          path: ${{ github.workspace }}/dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  build-el7-erlang:
+    needs: build-plugin
+    if: inputs.build_el7_erlang
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download OTP source & rebar3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OTP_VER="${{ needs.build-plugin.outputs.otp_version }}"
+          mkdir -p "${{ github.workspace }}/otp-src" "${{ github.workspace }}/dist-el7"
+          curl -fsSL "https://github.com/erlang/otp/releases/download/OTP-${OTP_VER}/otp_src_${OTP_VER}.tar.gz" \
+            -o "${{ github.workspace }}/otp-src/otp_src_${OTP_VER}.tar.gz"
+          curl -fsSL "https://github.com/erlang/rebar3/releases/latest/download/rebar3" \
+            -o "${{ github.workspace }}/otp-src/rebar3"
+          chmod +x "${{ github.workspace }}/otp-src/rebar3"
+
+      - name: Compile Erlang/OTP 27 natively on CentOS 7.9 (GLIBC <= 2.17)
+        run: |
+          set -euo pipefail
+          docker run --rm -i --platform linux/amd64 \
+            -v "${{ github.workspace }}/otp-src:/otp-src:ro" \
+            -v "${{ github.workspace }}/dist-el7:/dist" \
+            -e OTP_VER="${{ needs.build-plugin.outputs.otp_version }}" \
+            centos:7.9.2009 bash -euo pipefail << 'EOF'
+          rm -f /etc/yum.repos.d/CentOS-*.repo
+          cat > /etc/yum.repos.d/CentOS-Base.repo << 'REPO'
+          [base]
+          name=CentOS-7.9.2009 - Base
+          baseurl=http://vault.centos.org/7.9.2009/os/$basearch/
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7
+
+          [updates]
+          name=CentOS-7.9.2009 - Updates
+          baseurl=http://vault.centos.org/7.9.2009/updates/$basearch/
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7
+
+          [extras]
+          name=CentOS-7.9.2009 - Extras
+          baseurl=http://vault.centos.org/7.9.2009/extras/$basearch/
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7
+          REPO
+
+          yum update -y ca-certificates
+          yum install -y centos-release-scl epel-release
+
+          cat > /etc/yum.repos.d/CentOS-SCLo-scl-rh.repo << 'REPO'
+          [centos-sclo-rh]
+          name=CentOS-7.9.2009 - SCLo rh
+          baseurl=http://vault.centos.org/7.9.2009/sclo/$basearch/rh/
+          gpgcheck=1
+          enabled=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-SIG-SCLo
+          REPO
+          rm -f /etc/yum.repos.d/CentOS-SCLo-scl.repo
+
+          cat > /etc/yum.repos.d/epel.repo << 'REPO'
+          [epel]
+          name=Extra Packages for Enterprise Linux 7 - $basearch
+          baseurl=https://archives.fedoraproject.org/pub/archive/epel/7/$basearch/
+          enabled=1
+          gpgcheck=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-7
+          REPO
+          rm -f /etc/yum.repos.d/epel-testing.repo
+
+          yum install -y \
+            devtoolset-11-gcc devtoolset-11-gcc-c++ \
+            make autoconf perl m4 ncurses-devel zlib-devel \
+            openssl11-devel
+
+          source /opt/rh/devtoolset-11/enable
+          mkdir -p /tmp/build && cd /tmp/build
+          tar -xzf "/otp-src/otp_src_${OTP_VER}.tar.gz"
+          cd "otp_src_${OTP_VER}"
+
+          ./configure \
+            --prefix=/opt/erlang-27 \
+            --with-ssl-incl=/usr/include/openssl11 \
+            --with-ssl=/usr/lib64/openssl11 \
+            --with-ssl-rpath=no \
+            --without-wx \
+            --without-odbc \
+            --without-javac \
+            --without-termcap \
+            --disable-debug \
+            --enable-jit \
+            --enable-threads \
+            --enable-kernel-poll
+
+          make -j"$(nproc)"
+          make install
+
+          # Bundle openssl11 shared libs alongside ERTS so offline CentOS 7.9 hosts need zero extra yum installs
+          mkdir -p /opt/erlang-27/lib/openssl11
+          cp -av /usr/lib64/libcrypto.so.1.1* /usr/lib64/libssl.so.1.1* /opt/erlang-27/lib/openssl11/
+          cp -v /otp-src/rebar3 /opt/erlang-27/bin/rebar3
+          chmod +x /opt/erlang-27/bin/rebar3
+
+          # GLIBC <= 2.17 gate
+          BEAM_BIN=$(find /opt/erlang-27 -name "beam.smp" | head -n 1)
+          MAX_GLIBC=$(objdump -T "$BEAM_BIN" \
+            | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' \
+            | sort -Vu | tail -n 1)
+          echo "Detected max GLIBC on beam.smp: ${MAX_GLIBC}"
+          if [ "$(printf '%s\nGLIBC_2.17\n' "$MAX_GLIBC" | sort -V | tail -n 1)" != "GLIBC_2.17" ]; then
+            echo "ERROR: beam.smp requires ${MAX_GLIBC}, exceeding GLIBC_2.17!" >&2
+            exit 1
+          fi
+
+          # Smoke verify crypto & rebar3
+          LD_LIBRARY_PATH=/opt/erlang-27/lib/openssl11 /opt/erlang-27/bin/erl \
+            -eval 'ok = application:start(crypto), io:format("OTP=~s crypto=OK~n", [erlang:system_info(otp_release)]), halt().' -noshell
+          LD_LIBRARY_PATH=/opt/erlang-27/lib/openssl11 PATH="/opt/erlang-27/bin:$PATH" rebar3 --version
+
+          tar -czf "/dist/erlang-otp-${OTP_VER}-el7-x86_64.tar.gz" -C /opt erlang-27
+          ls -lh /dist
+          EOF
+
+      - name: Upload EL7 Erlang toolchain artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: erlang-otp-${{ needs.build-plugin.outputs.otp_version }}-el7-x86_64
+          path: ${{ github.workspace }}/dist-el7/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    needs: [build-plugin, build-el7-erlang]
+    if: always() && needs.build-plugin.result == 'success' && (needs.build-el7-erlang.result == 'success' || needs.build-el7-erlang.result == 'skipped') && inputs.publish_release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download plugin artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: emqx-plugin-kafka-${{ needs.build-plugin.outputs.plugin_version }}-otp27
+          path: release-assets/
+
+      - name: Download EL7 Erlang toolchain artifact
+        if: needs.build-el7-erlang.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: erlang-otp-${{ needs.build-plugin.outputs.otp_version }}-el7-x86_64
+          path: release-assets/
+
+      - name: Create GitHub Release (keep latest only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum * > SHA256SUMS
+          ls -lh
+
+          PVER="${{ needs.build-plugin.outputs.plugin_version }}"
+          OVER="${{ needs.build-plugin.outputs.otp_version }}"
+          TAG="emqx-plugin-kafka-${PVER}-otp${OVER}-r${{ github.run_number }}"
+
+          gh release create "$TAG" * \
+            --repo "${{ github.repository }}" \
+            --title "EMQX 6.3.3 Kafka Bridge Plugin v${PVER} (Erlang/OTP ${OVER} + EL7 Toolchain)" \
+            --notes "Target: EMQX 6.3.3 (Erlang/OTP ${OVER}) | Artifacts: emqx_plugin_kafka-${PVER}.tar.gz, offline rebar3 deps cache, and CentOS 7.9 (glibc <= 2.17) Erlang/OTP ${OVER} + rebar3 toolchain."
+
+          for old_tag in $(gh release list --repo "${{ github.repository }}" --limit 100 --json tagName -q ".[] | select(.tagName != \"$TAG\") | .tagName"); do
+            gh release delete "$old_tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done

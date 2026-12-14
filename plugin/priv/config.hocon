@@ -1,0 +1,100 @@
+## EMQX 6.3.3 High-Concurrency Kafka Bridge Plugin Configuration (HOCON)
+## Mirrors all kafka-connector-mqtt (v3.1.1 & v5.0) Source + Sink features
+## with multi-core BEAM sharded worker batching.
+
+kafka {
+  ## Comma-separated Kafka bootstrap servers
+  bootstrap_servers = "127.0.0.1:9092"
+
+  ## Number of parallel wolff Kafka client connection pools per EMQX node
+  connection_pool_size = 4
+
+  ## Optional SASL authentication: none | plain | scram_sha_256 | scram_sha_512
+  sasl_mechanism = "none"
+  sasl_username = ""
+  sasl_password = ""
+
+  ## TLS transport to Kafka
+  ssl_enabled = false
+
+  ## Producer durability & compression
+  ## required_acks: none (0) | leader_only (1) | all_isr (-1)
+  required_acks = "leader_only"
+  ## compression: no_compression | snappy | gzip
+  compression = "snappy"
+  ## partitioner: first_key_dispatch | random
+  partitioner = "first_key_dispatch"
+  max_batch_bytes = 1048576
+  request_timeout_ms = 30000
+  ## Optional disk-backed replayq directory (empty = memory-only for lowest latency)
+  replayq_dir = ""
+}
+
+source {
+  enabled = true
+
+  ## Semicolon- or comma-separated MQTT topic filters to forward to Kafka (supports + and #)
+  topic_filters = "json/#;avro/#"
+
+  ## Optional MQTT topic filters to exclude (equivalent to mqtt.topic.unsubscribe)
+  exclude_filters = ""
+
+  ## Optional shared-group name stripped from topic segments (v5 compatibility)
+  mqtt_group = ""
+
+  ## Optional v3 topic prefix stripped from topic segments (e.g. "plantA" from "plantA/json/...")
+  strip_topic_prefix = ""
+
+  ## Optional explicit target Kafka topic override (empty = auto-map MQTT topic segments -> dot-separated Kafka topic)
+  kafka_topic_override = ""
+
+  ## Default message type metadata: avro | json
+  message_type = "avro"
+
+  ## Enable legacy MQTT v3.1.1 8-byte binary partition key header (byte[1] == 0x23) extraction
+  binary_partition_key_enabled = true
+
+  ## MQTT v5.0 User-Property name used as Kafka partition key
+  partition_key_property = "kafka.partition.key"
+
+  ## High-concurrency multi-core dispatcher tuning
+  ## 0 = auto (max(4, schedulers_online * 2))
+  worker_pool_size = 0
+
+  ## Ordering strategy across workers: topic | key | round_robin
+  ordering_mode = "topic"
+
+  ## Micro-batching parameters per worker
+  batch_size = 500
+  batch_bytes = 524288
+  linger_ms = 10
+
+  ## Backpressure protection per worker mailbox
+  max_queue_len = 50000
+  ## overflow_strategy: drop_newest | block_sync
+  overflow_strategy = "drop_newest"
+}
+
+sink {
+  enabled = false
+
+  ## Kafka consumer group ID
+  group_id = "emqx-plugin-kafka-sink"
+
+  ## Comma- or semicolon-separated Kafka topics to consume and publish into EMQX
+  kafka_topics = ""
+
+  ## Default target MQTT topic (overridden if Kafka record contains header "mqtt.target.topic")
+  ## If empty, Kafka topic dots "." are converted to MQTT slashes "/"
+  mqtt_topic = ""
+
+  ## MQTT publish QoS (0, 1, 2) and retain flag
+  mqtt_qos = 1
+  mqtt_retain = false
+
+  ## Consumer begin offset: latest | earliest
+  begin_offset = "latest"
+
+  ## Offset commit interval in seconds
+  offset_commit_interval_seconds = 5
+}

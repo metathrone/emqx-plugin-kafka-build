@@ -1,0 +1,71 @@
+{
+  "type": "record",
+  "name": "emqx_plugin_kafka_config",
+  "namespace": "com.baosight.xdata.store.emqx",
+  "doc": "Configuration schema for EMQX 6.3.3 High-Concurrency Kafka Bridge Plugin",
+  "fields": [
+    {
+      "name": "kafka",
+      "type": {
+        "type": "record",
+        "name": "kafka_settings",
+        "fields": [
+          {"name": "bootstrap_servers", "type": "string", "default": "127.0.0.1:9092"},
+          {"name": "connection_pool_size", "type": "int", "default": 4},
+          {"name": "sasl_mechanism", "type": "string", "default": "none"},
+          {"name": "sasl_username", "type": "string", "default": ""},
+          {"name": "sasl_password", "type": "string", "default": ""},
+          {"name": "ssl_enabled", "type": "boolean", "default": false},
+          {"name": "required_acks", "type": "string", "default": "leader_only"},
+          {"name": "compression", "type": "string", "default": "snappy"},
+          {"name": "partitioner", "type": "string", "default": "first_key_dispatch"},
+          {"name": "max_batch_bytes", "type": "int", "default": 1048576},
+          {"name": "request_timeout_ms", "type": "int", "default": 30000},
+          {"name": "replayq_dir", "type": "string", "default": ""}
+        ]
+      }
+    },
+    {
+      "name": "source",
+      "type": {
+        "type": "record",
+        "name": "source_settings",
+        "fields": [
+          {"name": "enabled", "type": "boolean", "default": true},
+          {"name": "topic_filters", "type": "string", "default": "json/#;avro/#"},
+          {"name": "exclude_filters", "type": "string", "default": ""},
+          {"name": "mqtt_group", "type": "string", "default": ""},
+          {"name": "strip_topic_prefix", "type": "string", "default": ""},
+          {"name": "kafka_topic_override", "type": "string", "default": ""},
+          {"name": "message_type", "type": "string", "default": "avro"},
+          {"name": "binary_partition_key_enabled", "type": "boolean", "default": true},
+          {"name": "partition_key_property", "type": "string", "default": "kafka.partition.key"},
+          {"name": "worker_pool_size", "type": "int", "default": 0},
+          {"name": "ordering_mode", "type": "string", "default": "topic"},
+          {"name": "batch_size", "type": "int", "default": 500},
+          {"name": "batch_bytes", "type": "int", "default": 524288},
+          {"name": "linger_ms", "type": "int", "default": 10},
+          {"name": "max_queue_len", "type": "int", "default": 50000},
+          {"name": "overflow_strategy", "type": "string", "default": "drop_newest"}
+        ]
+      }
+    },
+    {
+      "name": "sink",
+      "type": {
+        "type": "record",
+        "name": "sink_settings",
+        "fields": [
+          {"name": "enabled", "type": "boolean", "default": false},
+          {"name": "group_id", "type": "string", "default": "emqx-plugin-kafka-sink"},
+          {"name": "kafka_topics", "type": "string", "default": ""},
+          {"name": "mqtt_topic", "type": "string", "default": ""},
+          {"name": "mqtt_qos", "type": "int", "default": 1},
+          {"name": "mqtt_retain", "type": "boolean", "default": false},
+          {"name": "begin_offset", "type": "string", "default": "latest"},
+          {"name": "offset_commit_interval_seconds", "type": "int", "default": 5}
+        ]
+      }
+    }
+  ]
+}
